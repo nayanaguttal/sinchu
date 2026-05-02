@@ -1,0 +1,54 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function getUserData(userId) {
+      return get(/databases/$(database)/documents/users/$(userId)).data;
+    }
+
+    // --- Users Collection ---
+    match /users/{userId} {
+      allow get: if isSignedIn();
+      allow list: if false; // Users shouldn't list each other
+      allow create: if isOwner(userId);
+      allow update: if isOwner(userId);
+    }
+
+    // --- Records Collection ---
+    match /records/{recordId} {
+      // Patients can read their own records
+      // Doctors can read records if the patient has sharing enabled
+      allow get: if isSignedIn() && (
+        isOwner(resource.data.patientId) || 
+        (getUserData(request.auth.uid).role == 'doctor' && getUserData(resource.data.patientId).sharingEnabled == true)
+      );
+      
+      // List records for a specific patient
+      allow list: if isSignedIn() && (
+        isOwner(request.query.limit > 0 ? getPatientIdFromQuery() : 'none') || // This is tricky, simplified below
+        (getUserData(request.auth.uid).role == 'doctor' && resource.data.patientId != null && getUserData(resource.data.patientId).sharingEnabled == true)
+      );
+
+      // Simplified list/get for records
+      allow read: if isSignedIn() && (
+        isOwner(resource.data.patientId) ||
+        (getUserData(request.auth.uid).role == 'doctor' && getUserData(resource.data.patientId).sharingEnabled == true)
+      );
+
+      allow create: if isSignedIn() && isOwner(request.resource.data.patientId);
+      allow delete: if isSignedIn() && isOwner(resource.data.patientId);
+    }
+  }
+}
